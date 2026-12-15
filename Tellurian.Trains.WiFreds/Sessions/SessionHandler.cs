@@ -17,14 +17,22 @@ public sealed class SessionHandler
     private readonly ActiveLocoTracker _tracker;
     private readonly string _sessionId;
     private readonly ILogger _logger;
+    private readonly Func<string, Task>? _onHardwareIdSet;
 
-    public SessionHandler(ThrottleSession session, ThrottledLocoController controller, ActiveLocoTracker tracker, string sessionId, ILogger logger)
+    public SessionHandler(
+        ThrottleSession session,
+        ThrottledLocoController controller,
+        ActiveLocoTracker tracker,
+        string sessionId,
+        ILogger logger,
+        Func<string, Task>? onHardwareIdSet = null)
     {
         _session = session;
         _controller = controller;
         _tracker = tracker;
         _sessionId = sessionId;
         _logger = logger;
+        _onHardwareIdSet = onHardwareIdSet;
     }
 
     public ThrottleSession Session => _session;
@@ -39,7 +47,7 @@ public sealed class SessionHandler
         return message switch
         {
             WiFredMessage.ThrottleName m => HandleThrottleName(m),
-            WiFredMessage.HardwareId m => HandleHardwareId(m),
+            WiFredMessage.HardwareId m => await HandleHardwareIdAsync(m),
             WiFredMessage.HeartbeatOptIn => HandleHeartbeatOptIn(),
             WiFredMessage.Heartbeat => HandleHeartbeat(),
             WiFredMessage.Quit => await HandleQuitAsync(cancellationToken),
@@ -64,9 +72,11 @@ public sealed class SessionHandler
         return null;
     }
 
-    private string? HandleHardwareId(WiFredMessage.HardwareId message)
+    private async Task<string?> HandleHardwareIdAsync(WiFredMessage.HardwareId message)
     {
         _session.HardwareId = message.Id;
+        if (_onHardwareIdSet is not null)
+            await _onHardwareIdSet(message.Id);
         if (_logger.IsEnabled(LogLevel.Information))
             _logger.LogInformation("Hardware ID: {Id}", message.Id);
         return null;

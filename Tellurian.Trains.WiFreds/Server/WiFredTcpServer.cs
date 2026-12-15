@@ -19,7 +19,9 @@ public sealed class WiFredTcpServer : BackgroundService
     private readonly ActiveLocoTracker _tracker;
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger<WiFredTcpServer> _logger;
-    private readonly ConcurrentDictionary<string, SessionHandler> _activeSessions = new();
+    private readonly ConcurrentDictionary<string, ActiveSession> _activeSessions = new();
+
+    private sealed record ActiveSession(SessionHandler Handler, TcpClient Client);
 
     public WiFredTcpServer(
         IOptions<WiFredSettings> settings,
@@ -73,9 +75,13 @@ public sealed class WiFredTcpServer : BackgroundService
     {
         var session = new ThrottleSession();
         var sessionLogger = _loggerFactory.CreateLogger($"WiFred.Session.{clientId}");
-        var handler = new SessionHandler(session, _controller, _tracker, clientId, sessionLogger);
-        _activeSessions[clientId] = handler;
         var clientIp = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
+        var handler = new SessionHandler(
+            session, _controller, _tracker, clientId, sessionLogger,
+            onHardwareIdSet: hardwareId => CloseZombieSessionsAsync(clientId, hardwareId));
+        _activeSessions[clientId] = new ActiveSession(handler, client);
+        if (clientIp is not null)
+            _tracker.RegisterSession(clientId, clientIp);
 
         try
         {
@@ -141,6 +147,7 @@ public sealed class WiFredTcpServer : BackgroundService
             }
 
             _activeSessions.TryRemove(clientId, out _);
+            _tracker.UnregisterSession(clientId);
 
             if (clientIp is not null)
             {
@@ -168,8 +175,9 @@ public sealed class WiFredTcpServer : BackgroundService
             var timeout = TimeSpan.FromSeconds(_settings.HeartbeatTimeoutSeconds);
             var now = DateTimeOffset.UtcNow;
 
-            foreach (var (clientId, handler) in _activeSessions)
+            foreach (var (clientId, active) in _activeSessions)
             {
+                var handler = active.Handler;
                 var session = handler.Session;
                 if (!session.HeartbeatEnabled) continue;
 
@@ -196,5 +204,33 @@ public sealed class WiFredTcpServer : BackgroundService
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Closes any existing session that shares the same wiFRED hardware ID as the calling session.
+    /// Invoked when a new connection reports its hardware ID — covers the case where a wiFRED
+    /// reconnects (e.g. after toggling address switches) before its previous TCP session has
+    /// actually dropped, leaving stale "zombie" sessions that keep loco addresses tagged as active.
+    /// </summary>
+    private Task CloseZombieSessionsAsync(string currentSessionId, string hardwareId)
+    {
+        foreach (var (otherId, other) in _activeSessions)
+        {
+            if (otherId == currentSessionId) continue;
+            if (!string.Equals(other.Handler.Session.HardwareId, hardwareId, StringComparison.Ordinal)) continue;
+
+            if (_logger.IsEnabled(LogLevel.Warning))
+                _logger.LogWarning(
+                    "Duplicate hardware ID {HardwareId} on {CurrentId}; closing zombie session {ZombieId}",
+                    hardwareId, currentSessionId, otherId);
+
+            try { other.Client.Close(); }
+            catch (Exception ex)
+            {
+                if (_logger.IsEnabled(LogLevel.Warning))
+                    _logger.LogWarning(ex, "Failed to close zombie session {ZombieId}", otherId);
+            }
+        }
+        return Task.CompletedTask;
     }
 }

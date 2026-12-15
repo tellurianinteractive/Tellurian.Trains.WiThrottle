@@ -235,6 +235,44 @@ public class SessionHandlerTests
     }
 
     [TestMethod]
+    public async Task ReleaseLoco_RemovesFromTrackerAndSession()
+    {
+        var (handler, _, tracker) = CreateHandler();
+        await AcquireLocoAsync(handler, "L1234");
+        await AcquireLocoAsync(handler, "S5");
+        Assert.IsTrue(tracker.IsActive(1234));
+
+        await handler.HandleAsync(new WiFredMessage.ReleaseLoco("L1234"));
+
+        Assert.IsFalse(tracker.IsActive(1234), "Released loco must be removed from tracker");
+        Assert.IsFalse(handler.Session.Locos.ContainsKey("L1234"), "Released loco must be removed from session");
+        Assert.IsTrue(tracker.IsActive(5), "Other locos in the session must remain active");
+    }
+
+    [TestMethod]
+    public async Task HardwareId_InvokesOnHardwareIdSetCallback()
+    {
+        var recorder = new RecordingLocoController();
+        var settings = Options.Create(new ThrottlingSettings
+        {
+            SpeedTimeThresholdMs = 0,
+            SpeedStepThreshold = 0,
+            GlobalMessageRatePerSecond = 1000
+        });
+        var controller = new ThrottledLocoController(recorder, settings, NullLogger<ThrottledLocoController>.Instance);
+        var tracker = new ActiveLocoTracker(NullLogger<ActiveLocoTracker>.Instance);
+        string? observedId = null;
+        var handler = new SessionHandler(
+            new ThrottleSession(), controller, tracker, "s1", NullLogger.Instance,
+            onHardwareIdSet: id => { observedId = id; return Task.CompletedTask; });
+
+        await handler.HandleAsync(new WiFredMessage.HardwareId("aabbccddee"));
+
+        Assert.AreEqual("aabbccddee", observedId, "Callback must receive the hardware id");
+        Assert.AreEqual("aabbccddee", handler.Session.HardwareId);
+    }
+
+    [TestMethod]
     public async Task Quit_ReleasesLocosFromTracker()
     {
         var (handler, _, tracker) = CreateHandler();

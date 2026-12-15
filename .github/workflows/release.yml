@@ -1,57 +1,117 @@
-name: Release
+name: Release server app
+
+# Publishes the WiFreds server as self-contained downloads, with the wiFRED guides, and creates the GitHub release
+# v<Version> with them and the version's section of ReleaseNotes.md.
+# Push to main: releases when the tag v<Version> from Directory.Build.props does not exist yet.
+# Manual run: with force, releases the current version again, replacing its release.
 
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Release the current version again, replacing its release
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  SERVER: Tellurian.Trains.WiFreds/Tellurian.Trains.WiFreds.csproj
+  # Windows 64-bit (Intel and ARM); Linux 64-bit PCs; Raspberry Pi with a 32-bit and a 64-bit OS.
+  RUNTIMES: win-x64 win-arm64 linux-x64 linux-arm linux-arm64
 
 jobs:
   release:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 30
+    permissions:
+      contents: write # Creates the tag and the release.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      - name: Decide whether to release
+        id: version
+        env:
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
+        run: |
+          version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -1 | tr -d '[:space:]')
+          if [ -z "$version" ]; then echo "::error::No <Version> found in Directory.Build.props"; exit 1; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
+            if [ "$FORCE" = "true" ]; then
+              echo "Version $version is released; forced, releasing it again."
+              echo "release=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "Version $version is already released, nothing to do."
+              echo "release=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "Version $version is new and will be released."
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Release notes
+        if: steps.version.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          awk -v heading="## Release $VERSION" '
+            $0 == heading { found = 1; next }
+            found && /^## Release / { exit }
+            found { print }
+          ' ReleaseNotes.md > release-notes.md
+          if [ ! -s release-notes.md ]; then echo "::error::ReleaseNotes.md has no section '## Release $VERSION'"; exit 1; fi
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        if: steps.version.outputs.release == 'true'
         with:
-          dotnet-version: '10.0.x'
+          global-json-file: global.json
 
-      - name: Restore dependencies
-        run: dotnet restore
+      - name: Test
+        if: steps.version.outputs.release == 'true'
+        run: dotnet test --configuration Release
 
-      - name: Run tests
-        run: dotnet test --configuration Release --no-restore
-
-      - name: Publish all platforms
+      - name: Publish
+        if: steps.version.outputs.release == 'true'
         run: |
-          project="Tellurian.Trains.WiFreds/Tellurian.Trains.WiFreds.csproj"
-          common_args="--configuration Release --self-contained true -p:PublishSingleFile=true -p:DebugType=none -p:IsTransformWebConfigDisabled=true"
-          dotnet publish "$project" $common_args -r win-x64 -o publish/win-x64
-          dotnet publish "$project" $common_args -r win-arm64 -o publish/win-arm64
-          dotnet publish "$project" $common_args -r linux-x64 -o publish/linux-x64
-          dotnet publish "$project" $common_args -r linux-arm -o publish/linux-arm
-          dotnet publish "$project" $common_args -r linux-arm64 -o publish/linux-arm64
-
-      - name: Bundle documentation and create zips
-        run: |
-          for rid in win-x64 win-arm64 linux-x64 linux-arm linux-arm64; do
-            rm -f "publish/${rid}/appsettings.Development.json" "publish/${rid}"/*.pdb "publish/${rid}/web.config"
-            cp wiFRED.md wiFRED.sv.md "publish/${rid}/"
-            cd "publish/${rid}" && zip -r "../wifred-server-${rid}.zip" . && cd ../..
+          mkdir -p artifacts
+          for runtime in $RUNTIMES; do
+            output="publish/$runtime"
+            dotnet publish "$SERVER" --configuration Release --runtime "$runtime" --self-contained true \
+              -p:PublishSingleFile=true -p:DebugType=none -p:IsTransformWebConfigDisabled=true --output "$output"
+            rm -f "$output/appsettings.Development.json" "$output"/*.pdb "$output/web.config"
+            cp wiFRED.md wiFRED.sv.md "$output/"
+            (cd "$output" && zip -qr "$GITHUB_WORKSPACE/artifacts/wifred-server-$runtime.zip" .)
           done
+          ls -l artifacts
 
-      - name: Create GitHub release
+      - name: Create the release
+        if: steps.version.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            publish/wifred-server-win-x64.zip \
-            publish/wifred-server-win-arm64.zip \
-            publish/wifred-server-linux-x64.zip \
-            publish/wifred-server-linux-arm.zip \
-            publish/wifred-server-linux-arm64.zip \
-            --title "$GITHUB_REF_NAME" \
-            --generate-notes
+          prerelease=""
+          case "$VERSION" in 0.*|*-*) prerelease="--prerelease" ;; esac
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            gh release delete "v$VERSION" --yes --cleanup-tag
+          fi
+          gh release create "v$VERSION" artifacts/*.zip --target "$GITHUB_SHA" --title "Release $VERSION" \
+            --notes-file release-notes.md $prerelease
+
+      - name: Summary
+        if: steps.version.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          echo "### Released v$VERSION" >> "$GITHUB_STEP_SUMMARY"
+          echo "${{ github.server_url }}/${{ github.repository }}/releases/tag/v$VERSION" >> "$GITHUB_STEP_SUMMARY"

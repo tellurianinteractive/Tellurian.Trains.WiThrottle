@@ -1,6 +1,6 @@
 # WiFred Server
 
-A .NET 10 WiThrottle protocol server that enables [WiFred](https://github.com/newHeiko/wiFred) throttles
+A .NET 11 WiThrottle protocol server that enables [WiFred](https://github.com/newHeiko/wiFred) throttles
 to control model trains via any command station that has LocoNet support or a network API (e.g. Roco Z21).
 
 **Important: This implementation *only*** supports the part of the wiThrottle
@@ -53,7 +53,9 @@ Published as self-contained single-file executables (no .NET installation needed
 | Platform | Download | Minimum OS |
 |----------|----------|------------|
 | Windows x64 | `wifred-server-win-x64.zip` | Windows 10 |
-| Linux ARM | `wifred-server-linux-arm.zip` | Raspberry Pi OS 11+ (32-bit) |
+| Windows ARM64 | `wifred-server-win-arm64.zip` | Windows 11 |
+| Linux x64 | `wifred-server-linux-x64.zip` | Debian 13, Ubuntu 22.04 |
+| Linux ARM | `wifred-server-linux-arm.zip` | Raspberry Pi OS 12+ (32-bit) |
 | Linux ARM64 | `wifred-server-linux-arm64.zip` | Raspberry Pi OS 11+ (64-bit) |
 
 The web dashboard works in any current version of Chrome, Edge, Firefox, or Safari.

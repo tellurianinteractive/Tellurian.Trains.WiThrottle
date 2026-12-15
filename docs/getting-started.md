@@ -159,6 +159,12 @@ and download the zip file for your system:
 | Windows PC | `wifred-server-win-x64.zip` |
 | Raspberry Pi (32-bit OS) | `wifred-server-linux-arm.zip` |
 | Raspberry Pi (64-bit OS) | `wifred-server-linux-arm64.zip` |
+| Windows PC with an ARM processor | `wifred-server-win-arm64.zip` |
+| Linux PC | `wifred-server-linux-x64.zip` |
+
+> **With the 32-bit OS, Raspberry Pi OS 12 (Bookworm) or later is needed.** The server runs on .NET 11, whose
+> 32-bit version does not run on Raspberry Pi OS 11 (Bullseye); the 64-bit version does. Type
+> `cat /etc/debian_version` in a terminal to see which version you have.
 
 > **Tip:** Not sure if your Raspberry Pi runs 32-bit or 64-bit?
 > Open a terminal and type `uname -m`. If it says `armv7l`, download

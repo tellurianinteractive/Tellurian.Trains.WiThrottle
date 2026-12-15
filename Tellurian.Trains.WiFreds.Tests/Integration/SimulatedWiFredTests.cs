@@ -411,4 +411,79 @@ public class SimulatedWiFredTests
             try { await serverTask; } catch (OperationCanceledException) { }
         }
     }
+
+    [TestMethod]
+    public async Task DuplicateHardwareId_ClosesZombieSessionAndReleasesAddresses()
+    {
+        var port = GetFreePort();
+        var recorder = new RecordingLocoController();
+        var throttlingSettings = Options.Create(new ThrottlingSettings
+        {
+            SpeedTimeThresholdMs = 0,
+            SpeedStepThreshold = 0,
+            GlobalMessageRatePerSecond = 1000
+        });
+        var controller = new ThrottledLocoController(
+            recorder, throttlingSettings, NullLogger<ThrottledLocoController>.Instance);
+        var tracker = new ActiveLocoTracker(NullLogger<ActiveLocoTracker>.Instance);
+
+        var server = new WiFredTcpServer(
+            Options.Create(new WiFredSettings { Port = port, HeartbeatTimeoutSeconds = 5, ServiceName = "Test" }),
+            controller, tracker, NullLoggerFactory.Instance, NullLogger<WiFredTcpServer>.Instance);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var serverTask = server.StartAsync(cts.Token);
+        await Task.Delay(200);
+
+        try
+        {
+            // First connection — the "zombie" wiFRED that never properly disconnects.
+            var zombie = new TcpClient();
+            await zombie.ConnectAsync(IPAddress.Loopback, port, cts.Token);
+            var zombieStream = zombie.GetStream();
+            var zombieReader = new StreamReader(zombieStream, leaveOpen: true);
+            var zombieWriter = new StreamWriter(zombieStream, leaveOpen: true) { AutoFlush = true };
+
+            await zombieReader.ReadLineAsync(cts.Token); // VN2.0
+            await zombieReader.ReadLineAsync(cts.Token); // *N
+
+            await zombieWriter.WriteLineAsync("NZombie");
+            await zombieWriter.WriteLineAsync("HUaabbccddee");
+            await zombieWriter.WriteLineAsync("MT+L9999<;>L9999");
+            while (true)
+            {
+                var line = await zombieReader.ReadLineAsync(cts.Token);
+                if (line is null || line.Contains("s128")) break;
+            }
+            Assert.IsTrue(tracker.IsActive(9999), "Zombie session must have acquired loco 9999");
+
+            // Second connection — same hardware ID. The server must close the zombie.
+            using var live = new TcpClient();
+            await live.ConnectAsync(IPAddress.Loopback, port, cts.Token);
+            using var liveStream = live.GetStream();
+            using var liveReader = new StreamReader(liveStream, leaveOpen: true);
+            await using var liveWriter = new StreamWriter(liveStream, leaveOpen: true) { AutoFlush = true };
+
+            await liveReader.ReadLineAsync(cts.Token);
+            await liveReader.ReadLineAsync(cts.Token);
+
+            await liveWriter.WriteLineAsync("NLive");
+            await liveWriter.WriteLineAsync("HUaabbccddee"); // same hardware ID — triggers zombie cleanup
+
+            // Give the zombie's socket-close cleanup a moment to release its addresses.
+            var deadline = DateTime.UtcNow.AddSeconds(3);
+            while (tracker.IsActive(9999) && DateTime.UtcNow < deadline)
+                await Task.Delay(50);
+
+            Assert.IsFalse(tracker.IsActive(9999),
+                "Zombie's loco must be released after duplicate hardware ID closes it");
+
+            zombie.Dispose();
+        }
+        finally
+        {
+            cts.Cancel();
+            try { await serverTask; } catch (OperationCanceledException) { }
+        }
+    }
 }

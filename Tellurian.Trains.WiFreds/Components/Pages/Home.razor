@@ -52,7 +52,7 @@ else
                     @foreach (var slot in slots)
                     {
                         var statusClass = slot.Address > 0
-                            ? (LocoTracker.IsActive(slot.Address) ? "loco-active" : "loco-inactive")
+                            ? (LocoTracker.IsActiveForDevice(slot.Address, device.Address) ? "loco-active" : "loco-inactive")
                             : "";
                         <td class="loco-cell @statusClass">
                             @if (IsEditing(device, slot.Slot))
@@ -155,7 +155,7 @@ else
 
     private void StartEdit(WiFredDevice device, LocoSlot slot)
     {
-        if (slot.Address > 0 && LocoTracker.IsActive(slot.Address)) return;
+        if (slot.Address > 0 && LocoTracker.IsActiveForDevice(slot.Address, device.Address)) return;
         _editingDevice = device;
         _editingSlot = slot.Slot;
         _editAddress = slot.Address;

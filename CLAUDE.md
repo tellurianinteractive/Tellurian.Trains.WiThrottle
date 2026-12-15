@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-WiFred Server — a .NET 10 WiThrottle protocol server for wiFRED throttles to control model trains.
+WiFred Server — a .NET 11 WiThrottle protocol server for wiFRED throttles to control model trains.
 Combines a TCP server (WiThrottle protocol on port 12090) with a Blazor Server web dashboard.
 
 ## Build & Test
@@ -40,3 +40,7 @@ Combines a TCP server (WiThrottle protocol on port 12090) with a Blazor Server w
 ## Related Projects
 
 - YardController.Web (`Tellurian.Trains.YardController.App`) uses the same Blazor/localization patterns
+
+## Code Review
+
+Reviews and the definition of done follow the user-level `tellurian-review` skill, the strict baseline common to all Tellurian.Trains repos. Rules in this file add to it; where they contradict it, raise the conflict.
